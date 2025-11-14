@@ -1,6 +1,7 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
+import 'package:dio/dio.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 void main() {
   runApp(MyApp());
@@ -22,24 +23,73 @@ class _HomeScreenState extends State<HomeScreen> {
   TextEditingController urlController = TextEditingController();
   String responseText = "";
 
-  Future<void> sendUrl() async {
-    final url = "http://YOUR_SERVER_IP:5000/convert";
+  Future<void> downloadMp3() async {
+    String ytUrl = urlController.text.trim();
 
-    final res = await http.post(
-      Uri.parse(url),
-      headers: {"Content-Type": "application/json"},
-      body: jsonEncode({"url": urlController.text}),
-    );
+    if (ytUrl.isEmpty) {
+      setState(() => responseText = "Please enter a YouTube link");
+      return;
+    }
 
-    setState(() {
-      responseText = res.body.toString();
-    });
+    // -----------------------------
+    // Request full Downloads access
+    // -----------------------------
+    if (await Permission.manageExternalStorage.request().isDenied) {
+      setState(() => responseText = "Permission denied for Downloads folder");
+      return;
+    }
+
+    try {
+      setState(() {
+        responseText = "Downloading...";
+      });
+
+      final dio = Dio();
+      final backendUrl = "http://192.168.31.73:5000/convert";
+
+      // Send POST and get MP3 bytes
+      final response = await dio.post(
+        backendUrl,
+        data: {"url": ytUrl},
+        options: Options(
+          responseType: ResponseType.bytes,
+          headers: {"Content-Type": "application/json"},
+        ),
+        onReceiveProgress: (received, total) {
+          if (total != -1) {
+            setState(() {
+              responseText =
+                  "Downloading: ${(received / total * 100).toStringAsFixed(0)}%";
+            });
+          }
+        },
+      );
+
+      // -----------------------------
+      // Save MP3 in Downloads folder
+      // -----------------------------
+      String downloadsPath = "/storage/emulated/0/Download";
+
+      String filePath =
+          "$downloadsPath/clipbeat_${DateTime.now().millisecondsSinceEpoch}.mp3";
+
+      final file = File(filePath);
+      await file.writeAsBytes(response.data);
+
+      setState(() {
+        responseText = "Saved → $filePath";
+      });
+    } catch (e) {
+      setState(() {
+        responseText = "Error: $e";
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text("YT to MP3 - Phase 1")),
+      appBar: AppBar(title: Text("ClipBeat - YT to MP3")),
       body: Padding(
         padding: const EdgeInsets.all(20.0),
         child: Column(
@@ -49,7 +99,7 @@ class _HomeScreenState extends State<HomeScreen> {
               decoration: InputDecoration(labelText: "Paste YouTube URL Here"),
             ),
             SizedBox(height: 20),
-            ElevatedButton(onPressed: sendUrl, child: Text("Send to Backend")),
+            ElevatedButton(onPressed: downloadMp3, child: Text("Download MP3")),
             SizedBox(height: 20),
             Text("Response: $responseText"),
           ],
